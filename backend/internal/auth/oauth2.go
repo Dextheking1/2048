@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"game2048/internal/cache"
@@ -41,6 +42,7 @@ type AuthService struct {
 	provider OAuth2Provider
 	cache    cache.Cache          // Redis cache for state management
 	states   map[string]time.Time // Fallback for when Redis is not available
+	statesMu sync.Mutex           // Guards concurrent access to states
 }
 
 // NewAuthService creates a new authentication service
@@ -75,11 +77,15 @@ func (a *AuthService) GetAuthURL() (string, error) {
 		// Use Redis cache
 		if err := a.cache.SetOAuth2State(state, 5*time.Minute); err != nil {
 			// Fallback to in-memory storage
+			a.statesMu.Lock()
 			a.states[state] = time.Now().Add(5 * time.Minute)
+			a.statesMu.Unlock()
 		}
 	} else {
 		// Fallback to in-memory storage
+		a.statesMu.Lock()
 		a.states[state] = time.Now().Add(5 * time.Minute)
+		a.statesMu.Unlock()
 	}
 
 	return a.provider.GetAuthURL(state), nil
@@ -177,6 +183,9 @@ func (a *AuthService) validateState(state string) bool {
 	}
 
 	// Fallback to in-memory storage
+	a.statesMu.Lock()
+	defer a.statesMu.Unlock()
+
 	expiration, exists := a.states[state]
 	if !exists {
 		return false
